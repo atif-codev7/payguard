@@ -7,8 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  backend-test:
-    name: Backend Pytest Concurrency Suite
+  backend-sqlite-test:
+    name: Backend Pytest Suite (SQLite + FakeRedis)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -24,14 +24,70 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
-          pip install pytest pytest-asyncio httpx aiosqlite fakeredis greenlet
 
-      - name: Run Pytest Concurrency & Double-Entry Test Suite
+      - name: Run Pytest Suite on SQLite
         env:
           PYTHONPATH: ${{ github.workspace }}/backend
           DATABASE_URL: sqlite+aiosqlite:///./test_payguard.db
           USE_MOCK_REDIS: "true"
           DISABLE_RATE_LIMIT: "true"
+          PAYGUARD_API_KEY: "ci-test-api-key"
+        run: |
+          cd backend
+          pytest -v tests/
+
+  backend-postgres-concurrency-test:
+    name: Backend Concurrency Suite (PostgreSQL 16 + Redis 7)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgrespassword
+          POSTGRES_DB: payguard_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Run 50-Parallel Concurrency & Rate-Limit Tests against Real PostgreSQL + Redis
+        env:
+          PYTHONPATH: ${{ github.workspace }}/backend
+          DATABASE_URL: postgresql+asyncpg://postgres:postgrespassword@localhost:5432/payguard_test
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgrespassword@localhost:5432/payguard_test
+          REDIS_URL: redis://localhost:6379/0
+          USE_MOCK_REDIS: "false"
+          DISABLE_RATE_LIMIT: "true"
+          PAYGUARD_API_KEY: "ci-pg-test-api-key"
         run: |
           cd backend
           pytest -v tests/

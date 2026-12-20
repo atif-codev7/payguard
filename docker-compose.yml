@@ -46,6 +46,7 @@ services:
     restart: always
     environment:
       - ENVIRONMENT=production
+      - PAYGUARD_API_KEY=${PAYGUARD_API_KEY:-payguard-docker-dev-key}
       - DATABASE_URL=postgresql+asyncpg://postgres:postgrespassword@postgres:5432/payguard
       - REDIS_URL=redis://redis:6379/0
       - USE_MOCK_REDIS=false
@@ -73,6 +74,7 @@ services:
     restart: always
     environment:
       - NEXT_PUBLIC_API_URL=http://localhost:8000
+      - NEXT_PUBLIC_PAYGUARD_API_KEY=${PAYGUARD_API_KEY:-payguard-docker-dev-key}
     ports:
       - "3000:3000"
     depends_on:

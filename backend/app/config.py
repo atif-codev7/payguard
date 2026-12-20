@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     CLOUDWATCH_LOG_GROUP: str = os.getenv("CLOUDWATCH_LOG_GROUP", "/ecs/payguard-api")
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
 
+    # API Authentication
+    API_KEY: str = (
+        os.getenv("PAYGUARD_API_KEY")
+        or os.getenv("API_KEY")
+        or "payguard-local-dev-key"
+    )
+
     model_config = SettingsConfigDict(case_sensitive=True, env_file=".env", extra="ignore")
 
 settings = Settings()

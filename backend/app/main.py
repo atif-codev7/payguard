@@ -21,7 +21,12 @@ logger = logging.getLogger("payguard")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: create tables and seed default accounts
+    # Startup: verify production API key configuration, create tables, and seed default accounts
+    if settings.ENVIRONMENT.lower() == "production" and settings.API_KEY == "payguard-local-dev-key":
+        logger.warning(
+            "ENVIRONMENT=production is running with the default development API key; "
+            "set PAYGUARD_API_KEY in production."
+        )
     logger.info("Initializing PayGuard Financial Ledger...")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

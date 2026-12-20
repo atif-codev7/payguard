@@ -4,8 +4,8 @@ PayGuard is an enterprise financial ledger and double-entry transaction engine e
 
 ![Architecture](https://img.shields.io/badge/Architecture-Double--Entry%20ACID-blue)
 ![Stack](https://img.shields.io/badge/Stack-FastAPI%20%7C%20PostgreSQL%20%7C%20Redis%20%7C%20Next.js-emerald)
-![Tests](https://img.shields.io/badge/Concurrency%20Tests-50%20Parallel%20Passed-brightgreen)
-![AWS](https://img.shields.io/badge/Deployment-ECS%20Fargate%20%2B%20RDS-orange)
+![Tests](https://img.shields.io/badge/Tests-Pytest%20(PostgreSQL%20%2B%20SQLite)-brightgreen)
+![AWS](https://img.shields.io/badge/IaC-Terraform%20ECS%20%2B%20RDS-orange)
 
 ---
 
@@ -61,17 +61,17 @@ When dozens of concurrent requests attempt to withdraw or transfer funds from an
   If another concurrent transaction has already claimed the funds, `rowcount == 0` is immediately returned, raising `InsufficientFundsError`.
 - **Database Check Constraints:** A PostgreSQL schema check constraint `CHECK (balance >= 0)` guarantees at the storage engine level that an account balance can never drop below zero.
 
-### 3. Idempotent Transfer Execution
+### 3. Atomic Idempotent Transfer Execution
 Clients submit requests with an `Idempotency-Key` HTTP header (UUID v4):
 - **Atomic Lock Acquisition:** The key is locked in `PROCESSING` status for 120 seconds.
+- **Same-Transaction Completion:** The `IdempotencyRecord` transitions to `COMPLETED` in the exact same ACID transaction commit as the balance updates and `LedgerEntry` rows, preventing partial-commit replay bugs.
 - **Concurrent Request Conflict:** Simultaneous requests with the same key receive `409 Conflict`.
 - **Cached Replay:** Repeated calls with the same key and payload return the original response with header `Idempotent-Replay: true` without double-debiting.
 - **Payload Tamper Detection:** Using the same key with different payload parameters returns `422 Unprocessable Content`.
 
-### 4. Redis Sliding-Window Rate Limiting
-- Employs Redis Sorted Sets (`ZSET`) where scores represent millisecond timestamps.
-- Prunes entries older than the sliding window (`ZREMRANGEBYSCORE`).
-- Rejects requests exceeding limits with HTTP `429 Too Many Requests` and standard headers (`X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`).
+### 4. API Authentication & Redis Sliding-Window Rate Limiting
+- **API Key Authentication:** All `/api/v1/*` endpoints require `X-API-Key` or `Authorization: Bearer <token>` validated with constant-time comparison (`PAYGUARD_API_KEY` env var; defaults to `payguard-local-dev-key` for local development). Health probes (`/health`) remain public for load balancers.
+- **Sliding-Window Rate Limiting:** Employs Redis Sorted Sets (`ZSET`) where scores represent millisecond timestamps, pruning old entries (`ZREMRANGEBYSCORE`) and returning `429 Too Many Requests` with `X-RateLimit-*` headers.
 
 ---
 
@@ -126,9 +126,9 @@ Services initialized:
 
 ---
 
-## ☁️ Production AWS ECS Fargate & RDS (Terraform)
+## ☁️ Infrastructure as Code (Terraform AWS Manifests)
 
-The `terraform/` directory contains complete infrastructure manifests:
+The `terraform/` directory contains infrastructure-as-code definitions (for reference / manual provisioning, not currently live-deployed on AWS) for:
 - **VPC:** Multi-AZ with public subnets (ALB, NAT), private application subnets (ECS), and private database subnets (RDS, Redis).
 - **RDS PostgreSQL:** Multi-AZ `db.t4g.medium` with automated snapshots, encryption at rest, and strict security groups.
 - **ElastiCache Redis:** Multi-AZ replication group with automated failover and in-transit encryption.
@@ -148,5 +148,5 @@ terraform apply
 ## 🔄 CI/CD Pipeline (GitHub Actions)
 
 Located in `.github/workflows/`:
-1. `ci.yml`: Executes on all pull requests and pushes to `main`. Runs Pytest concurrency test suite and Next.js production build verification.
-2. `deploy.yml`: Configures AWS OIDC, builds Docker containers, pushes to Amazon ECR, and deploys zero-downtime task definitions to AWS ECS Fargate.
+1. `ci.yml`: Executes on all pull requests and pushes to `main`. Runs two backend Pytest jobs — `SQLite + FakeRedis` and real `PostgreSQL 16 + Redis 7` service containers (verifying `SELECT ... FOR UPDATE` row-level locking under 50-request concurrency) — plus the Next.js production build.
+2. `deploy.yml`: Workflow definition for AWS OIDC, Docker image builds, ECR push, and ECS Fargate task rollout.

@@ -47,15 +47,7 @@ async def create_transfer(
         response = await ledger_service.execute_transfer(
             db, request, idempotency_key=idempotency_key
         )
-        
-        response_data = response.model_dump(mode="json")
-
-        if idempotency_key:
-            await IdempotencyManager.complete(
-                db, idempotency_key, status.HTTP_201_CREATED, response_data
-            )
-
-        return response_data
+        return response.model_dump(mode="json")
 
     except InsufficientFundsError as e:
         if idempotency_key:

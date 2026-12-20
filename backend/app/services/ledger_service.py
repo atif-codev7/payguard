@@ -5,12 +5,14 @@ import random
 import time
 import uuid
 from typing import List, Optional, Tuple, Dict, Any
+import json
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, func, and_
 from sqlalchemy.orm import selectinload
 
 from app.database import engine, AsyncSessionLocal
 from app.models.account import Account, AccountStatus
+from app.models.idempotency import IdempotencyRecord, IdempotencyStatus
 from app.models.ledger import (
     LedgerTransaction, 
     LedgerEntry, 
@@ -71,7 +73,8 @@ class LedgerService:
         if request.amount_cents <= 0:
             raise InvalidTransferError("Transfer amount must be strictly positive")
 
-        is_postgres = "postgres" in engine.url.drivername
+        dialect_name = db.bind.dialect.name if db.bind is not None else engine.url.drivername
+        is_postgres = "postgres" in dialect_name
 
         # DEADLOCK PREVENTION: Always lock accounts in deterministic order (by ID ascending)
         account_ids = sorted([request.source_account_id, request.destination_account_id])
@@ -183,9 +186,7 @@ class LedgerService:
         db.add(debit_entry)
         db.add(credit_entry)
 
-        await db.commit()
-
-        return TransferResponse(
+        response_obj = TransferResponse(
             success=True,
             reference_id=transaction.reference_id,
             idempotency_key=idempotency_key,
@@ -199,6 +200,21 @@ class LedgerService:
             timestamp=now_utc,
             message="Transfer processed successfully and recorded in double-entry ledger",
         )
+
+        # Complete idempotency record inside the same atomic transaction
+        # so a crash can never commit funds without recording completion.
+        if idempotency_key:
+            idemp_stmt = select(IdempotencyRecord).where(IdempotencyRecord.key == idempotency_key)
+            idemp_res = await db.execute(idemp_stmt)
+            idemp_record = idemp_res.scalars().first()
+            if idemp_record:
+                idemp_record.status = IdempotencyStatus.COMPLETED.value
+                idemp_record.response_code = 201
+                idemp_record.response_body = json.dumps(response_obj.model_dump(mode="json"))
+
+        await db.commit()
+
+        return response_obj
 
     @staticmethod
     async def get_ledger_audit_summary(db: AsyncSession) -> LedgerAuditSummary:

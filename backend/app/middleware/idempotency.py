@@ -51,6 +51,11 @@ class IdempotencyManager:
                 return record, True
             
             elif record.status == IdempotencyStatus.PROCESSING.value:
+                if record.request_params_hash != payload_hash:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="Idempotency key was previously used with a different request payload"
+                    )
                 # Check if lock expired
                 if now < ensure_utc(record.locked_until):
                     raise HTTPException(
@@ -64,6 +69,11 @@ class IdempotencyManager:
                 return record, False
             
             else: # FAILED
+                if record.request_params_hash != payload_hash:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="Idempotency key was previously used with a different request payload"
+                    )
                 record.status = IdempotencyStatus.PROCESSING.value
                 record.locked_until = now + timedelta(seconds=settings.IDEMPOTENCY_LOCK_TTL_SECONDS)
                 await db.commit()
@@ -86,8 +96,14 @@ class IdempotencyManager:
             # Fetch the winning record that was inserted in parallel
             res2 = await db.execute(select(IdempotencyRecord).where(IdempotencyRecord.key == idempotency_key))
             winning_record = res2.scalars().first()
-            if winning_record and winning_record.status == IdempotencyStatus.COMPLETED.value:
-                return winning_record, True
+            if winning_record:
+                if winning_record.request_params_hash != payload_hash:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="Idempotency key was previously used with a different request payload"
+                    )
+                if winning_record.status == IdempotencyStatus.COMPLETED.value:
+                    return winning_record, True
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Concurrent request already in progress with this idempotency key"
