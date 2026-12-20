@@ -46,10 +46,11 @@ if is_sqlite:
         cursor.execute("PRAGMA busy_timeout=60000")
         cursor.close()
 else:
+    # NullPool ensures each async session gets a fresh asyncpg connection on the
+    # active pytest-asyncio event loop while exercising real PostgreSQL row locks.
     test_engine = create_async_engine(
         TEST_DATABASE_URL,
-        pool_size=60,
-        max_overflow=40,
+        poolclass=NullPool,
         echo=False,
     )
 
@@ -80,6 +81,19 @@ async def prepare_database():
             os.remove("./test_payguard.db")
         except Exception:
             pass
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def reset_rate_limiter_client():
+    from app.services.rate_limiter import rate_limiter
+    rate_limiter._redis = None
+    yield
+    if rate_limiter._redis is not None:
+        try:
+            await rate_limiter._redis.aclose()
+        except Exception:
+            pass
+        rate_limiter._redis = None
 
 
 @pytest_asyncio.fixture
